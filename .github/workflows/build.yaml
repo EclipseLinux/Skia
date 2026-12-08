@@ -78,7 +78,6 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-
           dnf -q install -y \
             git clang ninja-build python3 \
             mesa-libGL-devel mesa-libEGL-devel libglvnd-devel \
