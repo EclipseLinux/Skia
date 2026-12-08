@@ -1,0 +1,6 @@
+skia_use_gl = true
+skia_use_egl = false
+skia_enable_fontmgr_win = true
+skia_enable_fontmgr_custom_empty = false
+skia_use_freetype = false
+skia_use_harfbuzz = false

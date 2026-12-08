@@ -1,0 +1,11 @@
+skia_use_gl = true
+skia_use_egl = false
+skia_enable_fontmgr_mac_ct = true
+skia_enable_fontmgr_custom_empty = false
+skia_use_freetype = false
+skia_use_harfbuzz = false
+
+cc = "clang"
+cxx = "clang++"
+
+extra_ldflags += [ "-Wl,-rpath,@loader_path" ]

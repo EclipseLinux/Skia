@@ -1,103 +1,268 @@
-name: Build Skia on Update
+name: Build Skia
 
 on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "stable (pinned commit) or canary (track main)"
+        type: choice
+        options: [stable, canary]
+        default: stable
+      skia_ref:
+        description: "Override the pinned commit (blank = pinned or main)"
+        type: string
+        required: false
+      presets:
+        description: "Comma list: lean-gl,graphite,size"
+        type: string
+        default: "lean-gl,graphite"
   schedule:
-    - cron: '0 0 * * 1'  # Runs monthly
+    - cron: "0 4 * * 1"
   push:
+    branches: [main]
+    paths: ["gn/**", "scripts/**", ".github/workflows/build.yaml"]
 
-permissions:
-  packages: write
-  contents: write
+concurrency:
+  group: skia-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PINNED_SKIA_COMMIT: da942fa6f60aceeaf3010d1b5c82c593d4a9ebbb
+  LINUX_BUILD_IMAGE: debian:bullseye
+  CLANG_VERSION: "19"
 
 jobs:
-  build-and-release:
-    runs-on: ubuntu-latest
+  build:
+    name: ${{ matrix.platform }} ${{ matrix.preset }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    container: ${{ matrix.container }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {
+              os: ubuntu-latest,
+              platform: linux-x64,
+              preset: lean-gl,
+              container: "debian:bullseye",
+            }
+          - {
+              os: ubuntu-latest,
+              platform: linux-x64,
+              preset: graphite,
+              container: "debian:bullseye",
+            }
+          - { os: macos-latest, platform: macos-arm64, preset: lean-gl }
+          - { os: windows-latest, platform: windows-x64, preset: lean-gl }
+
     steps:
-      - name: Set up environment
-        id: string
-        uses: ASzc/change-string-case-action@v6
+      - uses: actions/checkout@v4
+
+      - name: Resolve ref
+        id: ref
+        shell: bash
+        env:
+          CHANNEL: ${{ inputs.channel || 'canary' }}
+          OVERRIDE: ${{ inputs.skia_ref }}
+        run: |
+          if [ -n "$OVERRIDE" ]; then
+            echo "ref=$OVERRIDE" >> "$GITHUB_OUTPUT"
+          elif [ "$CHANNEL" = "stable" ]; then
+            echo "ref=$PINNED_SKIA_COMMIT" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=main" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install toolchain (linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates git python3 wget unzip zip xz-utils \
+            lsb-release gnupg sudo file binutils \
+            libgl1-mesa-dev libegl1-mesa-dev libglu1-mesa-dev mesa-common-dev \
+            libvulkan-dev
+          wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
+          chmod +x /tmp/llvm.sh
+          /tmp/llvm.sh "$CLANG_VERSION" all
+          echo "/usr/lib/llvm-$CLANG_VERSION/bin" >> "$GITHUB_PATH"
+
+      - name: Install toolchain (macos)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: brew install ninja python
+
+      - name: Install toolchain (windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          choco install -y llvm ninja python3 || true
+          echo "C:/Program Files/LLVM/bin" >> "$GITHUB_PATH"
+
+      - name: Clone Skia
+        shell: bash
+        run: |
+          git clone --filter=blob:none --no-checkout https://skia.googlesource.com/skia.git skia
+          cd skia
+          git checkout "${{ steps.ref.outputs.ref }}"
+          echo "SKIA_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          git log -1 --format='skia %h  %cd  %s' --date=short
+
+      - name: Fetch gn and ninja
+        shell: bash
+        working-directory: skia
+        run: |
+          python3 bin/fetch-gn
+          python3 bin/fetch-ninja
+          ./bin/gn --version
+
+      - name: Sync deps
+        shell: bash
+        working-directory: skia
+        run: python3 tools/git-sync-deps
+
+      - name: Prune unused externals
+        shell: bash
+        working-directory: skia
+        env:
+          PRESET: ${{ matrix.preset }}
+        run: |
+          drop="unicodetools emsdk swiftshader dawn icu icu4x expat perfetto angle2 libgrapheme brotli"
+          if [ "$PRESET" != "graphite" ]; then
+            drop="$drop glslang spirv-tools spirv-cross vulkan-headers"
+          fi
+          for d in $drop; do rm -rf "third_party/externals/$d"; done
+          du -sh third_party/externals
+          du -sh third_party/externals/* | sort -h | tail -5
+
+      - name: Cache objects
+        uses: actions/cache@v4
         with:
-          string: '${{ runner.os }}-${{ runner.arch }}'
+          path: skia/out/${{ matrix.preset }}
+          key: skia-${{ runner.os }}-${{ matrix.preset }}-${{ env.SKIA_COMMIT }}-${{ hashFiles('gn/args/**') }}
+          restore-keys: |
+            skia-${{ runner.os }}-${{ matrix.preset }}-
 
-      - name: Log Information
-        run: |
-          echo "Building skia for ${{ steps.string.outputs.lowercase }} at $(date '+%d.%m.%Y')"
-          echo "DATE=$(date '+%d.%m.%Y')" >> $GITHUB_ENV
-
-      - name: Install Clang (latest)
-        run: |
-          wget https://apt.llvm.org/llvm.sh
-          chmod +x llvm.sh
-          sudo ./llvm.sh 22
-          sudo apt-get install -y clang-22 lld-22 llvm-22
-
-      - name: Install Ninja & Deps
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build build-essential binutils \
-            libglu1-mesa-dev freeglut3-dev mesa-common-dev \
-            libfreetype6-dev libegl-dev libegl1 libegl1-mesa-dev \
-            libharfbuzz-dev libpng-dev libjpeg-turbo8-dev libwebp-dev \
-            libfontconfig-dev libicu-dev libharfbuzz-icu0
-
-      - name: Clone Skia repo
-        run: |
-          git clone -b main --single-branch https://skia.googlesource.com/skia.git
-          cd skia && clang-22 --version && ld.lld-22 --version
-
-      - name: Fetch dependencies
-        run: python3 tools/git-sync-deps && python3 bin/fetch-ninja && python3 bin/fetch-gn
+      - name: Generate build files
+        shell: bash
         working-directory: skia
-
-      - name: Configure Skia (Shared)
+        env:
+          PRESET: ${{ matrix.preset }}
+          PLATFORM: ${{ matrix.platform }}
         run: |
-          bin/gn gen out/Shared --args='ar="llvm-ar-22" cc="clang-22" cxx="clang++-22" skia_enable_graphite=true skia_use_vulkan=true extra_cflags=["-ffunction-sections", "-fdata-sections", "-fPIC", "-fno-rtti", "-flto=thin", "-Oz", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables", "-fvisibility=default"] extra_ldflags=["-fuse-ld=lld", "-Wl,--gc-sections", "-Wl,-Bsymbolic", "-flto=thin"] is_component_build=true is_debug=false is_official_build=true skia_use_system_harfbuzz=true skia_use_system_freetype2=true skia_use_system_libjpeg_turbo=true skia_use_system_libpng=true skia_use_system_libwebp=true skia_use_system_zlib=true skia_enable_bentleyottmann=true skia_enable_fontmgr_android=false skia_use_dng_sdk=false skia_enable_fontmgr_custom_empty=true skia_enable_skottie=true skia_enable_pdf=false skia_enable_skparagraph=true skia_enable_skshaper=true skia_enable_skshaper_tests=false skia_enable_api_available_macro=false skia_compile_modules=true skia_enable_svg=true skia_use_egl=true skia_use_expat=false skia_use_icu=true skia_use_perfetto=false skia_use_piex=false skia_use_system_icu=true skia_use_icu4x=false skia_enable_skunicode=true skia_use_wuffs=false skia_use_x11=false skia_use_xps=false'
-        working-directory: skia
+          case "$PLATFORM" in
+            linux-*) OS_ARGS=../gn/args/linux.gn ;;
+            macos-*) OS_ARGS=../gn/args/macos.gn ;;
+            windows-*) OS_ARGS=../gn/args/windows.gn ;;
+          esac
+          ARGS="$(cat ../gn/args/common.gn) $(cat "$OS_ARGS") $(cat ../gn/args/$PRESET.gn)"
+          echo "$ARGS" > /tmp/args.txt
+          ./bin/gn gen "out/$PRESET" --args="$ARGS"
+          ./bin/gn args "out/$PRESET" --list | grep -E "^skia_use_fontconfig|^skia_use_vulkan|^skia_enable_graphite" -A1 || true  # diagnostic only, never a gate
 
-      - name: Build Skia (Shared)
-        run: CC=clang-22 CXX=clang++-22 ninja -C out/Shared
+      - name: Build
+        shell: bash
         working-directory: skia
+        run: ninja -C "out/${{ matrix.preset }}" skia
 
-      - name: Strip binaries
-        run: llvm-strip-22 --strip-all out/Shared/libskia.so
+      - name: Strip
+        shell: bash
         working-directory: skia
-
-      - name: Create bundle
         run: |
-          mkdir -p bundle/skia bundle/lib
-          cp -r skia/include bundle/skia
-          cp -r skia/modules bundle/skia
-          cp -r skia/src bundle/skia
-          cp skia/out/Shared/*.so bundle/lib/ || true
+          OUT="out/${{ matrix.preset }}"
+          case "${{ runner.os }}" in
+            Linux)   strip --strip-all "$OUT"/libskia.so ;;
+            macOS)   strip -x -S "$OUT"/libskia.dylib ;;
+            Windows) true ;; # MSVC/lld handles this via the linker
+          esac
+          ls -la "$OUT"/ | grep -E "skia|raw_ptr" || true
 
-          cat > bundle/meson.build <<'EOF'
-          project('skia-prebuilt', 'cpp')
-
-          skia_inc = include_directories(['skia', 'skia/include', 'skia/src'])
-          cc = meson.get_compiler('cpp')
-          skia_lib = cc.find_library('skia', dirs: meson.current_source_dir() / 'lib')
-
-          skia_dep = declare_dependency(
-          	include_directories: skia_inc,
-          	dependencies: [skia_lib, dependency('libpng'), dependency('fontconfig'), dependency('libwebpdemux'), dependency('libwebp'), dependency('libjpeg'), dependency('freetype2'),],
-          )
-
-          meson.override_dependency('skia', skia_dep)
-          EOF
-
-          zip -r skia-prebuilt-${{ steps.string.outputs.lowercase }}.zip bundle/skia bundle/lib bundle/meson.build
-        working-directory: .
-
-      - name: Check if bundle was created
+      - name: Bundle
+        shell: bash
+        env:
+          PRESET: ${{ matrix.preset }}
+          PLATFORM: ${{ matrix.platform }}
         run: |
-          ls -la skia-prebuilt-${{ steps.string.outputs.lowercase }}.zip
-          echo "Bundle size: $(du -h skia-prebuilt-${{ steps.string.outputs.lowercase }}.zip)"
+          bash scripts/make-bundle.sh \
+            skia skia/out/"$PRESET" "$PRESET" "$PLATFORM" \
+            "dist/skia-$PRESET-$PLATFORM" "m155-${SKIA_COMMIT:0:12}"
+          ls -la "dist/skia-$PRESET-$PLATFORM/lib"
 
-      - name: Create Release
+      - name: Check dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          bash scripts/check-deps.sh "${{ matrix.platform }}" "${{ matrix.preset }}" \
+            dist/skia-${{ matrix.preset }}-${{ matrix.platform }}/lib/libskia.so
+
+      - name: Report glibc floor
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          LIBSO="dist/skia-${{ matrix.preset }}-${{ matrix.platform }}/lib/libskia.so"
+          FLOOR=$(objdump -T "$LIBSO" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
+          echo "glibc floor: $FLOOR"
+          {
+            echo "### ${{ matrix.platform }} / ${{ matrix.preset }}"
+            echo "- glibc floor: \`$FLOOR\`"
+            echo "- size: $(du -h "$LIBSO" | cut -f1)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Package
+        shell: bash
+        run: |
+          NAME="skia-${{ matrix.preset }}-${{ matrix.platform }}"
+          (cd dist && zip -qr "$NAME.zip" "$NAME")
+          echo "ASSET=dist/$NAME.zip" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: skia-${{ matrix.preset }}-${{ matrix.platform }}
+          path: dist/skia-${{ matrix.preset }}-${{ matrix.platform }}.zip
+          retention-days: 30
+
+  release:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Collect checksums
+        shell: bash
+        run: |
+          cd dist
+          ls -la *.zip
+          sha256sum *.zip > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish stable
+        if: inputs.channel == 'stable'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ env.DATE }}
-          name: "Skia Build ${{ env.DATE }}"
+          tag_name: stable-${{ github.run_id }}
+          name: "Skia stable (pinned)"
+          prerelease: false
+          make_latest: true
           files: |
-            skia-prebuilt-${{ steps.string.outputs.lowercase }}.zip
-          make_latest: 'true'
+            dist/*.zip
+            dist/SHA256SUMS
+
+      - name: Publish canary
+        if: inputs.channel != 'stable'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: canary-${{ github.run_id }}
+          name: "Skia canary"
+          prerelease: true
+          make_latest: false
+          files: |
+            dist/*.zip
+            dist/SHA256SUMS
