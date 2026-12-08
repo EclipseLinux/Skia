@@ -14,7 +14,8 @@ fi
 
 allowed='^(linux-vdso|ld-linux.*|libc|libm|libstdc\+\+|libgcc_s|libdl|libpthread)\.so'
 allowed="$allowed"'|^libEGL\.so|^libGLESv2\.so|^libGLdispatch\.so'
-allowed="$allowed"'|^libpng[0-9]*\.so|^libz\.so|^libraw_ptr\.so'
+
+allowed="$allowed"'|^libraw_ptr\.so'
 
 if [ "$PRESET" = 'graphite' ]; then
 	allowed="$allowed"'|^libvulkan\.so'

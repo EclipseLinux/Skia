@@ -33,6 +33,9 @@ skia_use_perfetto = false
 skia_use_x11 = false
 skia_use_xps = false
 
+skia_use_system_libpng = false
+skia_use_system_zlib = false
+
 skia_use_fontconfig = false
 skia_enable_fontmgr_fontconfig = false
 skia_enable_fontmgr_custom_empty = true
