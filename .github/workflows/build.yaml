@@ -79,9 +79,12 @@ jobs:
         shell: bash
         run: |
           dnf -q install -y \
-            git clang ninja-build python3 \
+            git clang ninja-build \
             mesa-libGL-devel mesa-libEGL-devel libglvnd-devel \
             vulkan-loader-devel
+          export PATH="/opt/python/cp312-cp312/bin:$PATH"
+          echo "/opt/python/cp312-cp312/bin" >> "$GITHUB_PATH"
+          python3 --version
           clang --version | head -1
           ninja --version
 

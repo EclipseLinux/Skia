@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+PY=$(command -v python3 2>/dev/null || command -v python 2>/dev/null || echo python)
+
 SRC=${1:?skia source tree}
 OUT=${2:?out dir}
 PRESET=${3:?preset}
@@ -27,9 +29,17 @@ for f in "$OUT"/*skia*."$EXT" "$OUT"/*raw_ptr*."$EXT"; do
 	[ -e "$f" ] && cp "$f" "$DEST/lib/"
 done
 
-SKIA_LIB_NAME="$(cd "$DEST/lib" && ls -- *skia*."$EXT" 2>/dev/null | head -1)"
+
+SKIA_LIB_NAME=
+for f in "$DEST/lib"/*skia*."$EXT"; do
+	if [ -e "$f" ]; then
+		SKIA_LIB_NAME=$(basename "$f")
+		break
+	fi
+done
 if [ -z "$SKIA_LIB_NAME" ]; then
-	echo "no skia library found in $OUT" >&2
+	echo "no skia library found in $OUT (looked for *skia*.$EXT)" >&2
+	ls -la "$DEST/lib" >&2 || true
 	exit 1
 fi
 
@@ -99,7 +109,7 @@ cp "$SRC/LICENSE" "$DEST/LICENSE"
 } >"$DEST/skia-version.txt"
 
 
-python3 - "$DEST" <<'PY'
+"$PY" - "$DEST" <<'CHKSUMS'
 import hashlib, pathlib, sys
 root = pathlib.Path(sys.argv[1])
 lines = []
@@ -107,6 +117,7 @@ for p in sorted(root.rglob('*')):
     if p.is_file() and p.name != 'SHA256SUMS':
         lines.append(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(root).as_posix()}")
 (root / 'SHA256SUMS').write_text("\n".join(lines) + "\n")
-PY
+CHKSUMS
 
-du -sh "$DEST"
+
+command -v du >/dev/null 2>&1 && du -sh "$DEST" || echo "bundle written to $DEST"
