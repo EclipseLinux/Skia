@@ -53,6 +53,14 @@ if [ "$PRESET" = 'graphite' ]; then
 	SKIA_PRIVATE="$SKIA_PRIVATE -lvulkan"
 fi
 
+MILESTONE=$(printf '%s' "$VERSION" | sed 's/^m//; s/-.*//')
+case "$MILESTONE" in
+'' | *[!0-9]*)
+	MILESTONE=0
+	;;
+esac
+PKG_VERSION="${MILESTONE}.0.0"
+
 cat >"$DEST/lib/pkgconfig/skia.pc" <<PC
 prefix=\${pcfiledir}/../..
 libdir=\${prefix}/lib
@@ -60,7 +68,9 @@ includedir=\${prefix}/include
 
 Name: skia
 Description: Skia graphics library (mocca $PRESET preset)
-Version: $VERSION
+Version: $PKG_VERSION
+commit=$VERSION
+preset=$PRESET
 Libs: -L\${libdir} -lskia
 Libs.private: $SKIA_PRIVATE
 Cflags: -I\${includedir}/skia -I\${includedir}/skia/include
@@ -80,7 +90,8 @@ set_target_properties(skia::skia PROPERTIES
 	IMPORTED_LOCATION "\${SKIA_LIBRARY_DIR}/$SKIA_LIB_NAME"
 	INTERFACE_INCLUDE_DIRECTORIES "\${SKIA_INCLUDE_DIRS}")
 
-set(SKIA_VERSION "$VERSION")
+set(SKIA_VERSION "$PKG_VERSION")
+set(SKIA_COMMIT "$VERSION")
 set(SKIA_PRESET "$PRESET")
 CMAKE
 
@@ -94,6 +105,7 @@ skia_lib = cc.find_library('skia', dirs: meson.current_source_dir() / 'lib')
 skia_dep = declare_dependency(
 	include_directories: skia_inc,
 	dependencies: [skia_lib],
+	version: '$PKG_VERSION',
 )
 
 meson.override_dependency('skia', skia_dep)

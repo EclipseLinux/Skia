@@ -242,26 +242,39 @@ jobs:
           python3 -c "import hashlib,glob; out=[hashlib.sha256(open(p,'rb').read()).hexdigest()+'  '+p for p in sorted(glob.glob('*.tar.gz'))]; open('SHA256SUMS','w').write(chr(10).join(out)+chr(10))"
           cat SHA256SUMS
 
-      - name: Publish stable
-        if: inputs.channel == 'stable'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: stable-${{ github.run_id }}
-          name: "Skia stable (pinned)"
-          prerelease: false
-          make_latest: true
-          files: |
-            dist/*.tar.gz
-            dist/SHA256SUMS
+      - name: Compute tag
+        shell: bash
+        env:
+          CHANNEL: ${{ inputs.channel || 'canary' }}
+        run: |
+          if [ "$CHANNEL" = "stable" ]; then
+            echo "TAG=stable-${GITHUB_RUN_ID}" >> "$GITHUB_ENV"
+          else
+            echo "TAG=canary-${GITHUB_RUN_ID}" >> "$GITHUB_ENV"
+          fi
+          echo "tag will be $TAG${GITHUB_RUN_ID}"
 
-      - name: Publish canary
-        if: inputs.channel != 'stable'
+
+      - name: Generate wrap files
+        shell: bash
+        env:
+          CHANNEL: ${{ inputs.channel || 'canary' }}
+        run: |
+          TAG=$(grep '^TAG=' "$GITHUB_ENV" | cut -d= -f2)
+          bash scripts/make-wraps.sh dist \
+            "https://github.com/${{ github.repository }}/releases/download/${TAG}" \
+            "${CHANNEL} ${GITHUB_RUN_ID}"
+          ls -la dist/*.wrap dist/README.md
+
+      - name: Publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: canary-${{ github.run_id }}
-          name: "Skia canary"
-          prerelease: true
-          make_latest: false
+          tag_name: ${{ env.TAG }}
+          name: Skia ${{ inputs.channel || 'canary' }}
+          prerelease: ${{ inputs.channel != 'stable' }}
+          make_latest: ${{ inputs.channel == 'stable' }}
           files: |
             dist/*.tar.gz
+            dist/*.wrap
+            dist/README.md
             dist/SHA256SUMS

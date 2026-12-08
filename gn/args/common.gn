@@ -4,10 +4,10 @@ is_official_build = true
 is_component_build = true
 use_partition_alloc = false
 use_partition_alloc_as_malloc = false
+skia_use_partition_alloc = false
 
 skia_compile_modules = true
 skia_enable_skottie = false
-skia_enable_sksg = false
 skia_enable_skparagraph = false
 skia_enable_skshaper = false
 skia_enable_skunicode = false
