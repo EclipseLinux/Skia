@@ -28,8 +28,8 @@ concurrency:
 
 env:
   PINNED_SKIA_COMMIT: da942fa6f60aceeaf3010d1b5c82c593d4a9ebbb
-  LINUX_BUILD_IMAGE: debian:bullseye
-  CLANG_VERSION: "19"
+
+  LINUX_BUILD_IMAGE: quay.io/pypa/manylinux_2_28_x86_64
 
 jobs:
   build:
@@ -45,13 +45,13 @@ jobs:
               os: ubuntu-latest,
               platform: linux-x64,
               preset: lean-gl,
-              container: "debian:bullseye",
+              container: "quay.io/pypa/manylinux_2_28_x86_64",
             }
           - {
               os: ubuntu-latest,
               platform: linux-x64,
               preset: graphite,
-              container: "debian:bullseye",
+              container: "quay.io/pypa/manylinux_2_28_x86_64",
             }
           - { os: macos-latest, platform: macos-arm64, preset: lean-gl }
           - { os: windows-latest, platform: windows-x64, preset: lean-gl }
@@ -78,16 +78,13 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            build-essential ca-certificates git python3 wget unzip zip xz-utils \
-            lsb-release gnupg sudo file binutils \
-            libgl1-mesa-dev libegl1-mesa-dev libglu1-mesa-dev mesa-common-dev \
-            libvulkan-dev
-          wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
-          chmod +x /tmp/llvm.sh
-          /tmp/llvm.sh "$CLANG_VERSION" all
-          echo "/usr/lib/llvm-$CLANG_VERSION/bin" >> "$GITHUB_PATH"
+
+          dnf -q install -y \
+            git clang ninja-build python3 \
+            mesa-libGL-devel mesa-libEGL-devel libglvnd-devel \
+            vulkan-loader-devel
+          clang --version | head -1
+          ninja --version
 
       - name: Install toolchain (macos)
         if: runner.os == 'macOS'
@@ -214,13 +211,13 @@ jobs:
         shell: bash
         run: |
           NAME="skia-${{ matrix.preset }}-${{ matrix.platform }}"
-          (cd dist && zip -qr "$NAME.zip" "$NAME")
-          echo "ASSET=dist/$NAME.zip" >> "$GITHUB_ENV"
+          tar -czf "dist/$NAME.tar.gz" -C dist "$NAME"
+          ls -la "dist/$NAME.tar.gz"
 
       - uses: actions/upload-artifact@v4
         with:
           name: skia-${{ matrix.preset }}-${{ matrix.platform }}
-          path: dist/skia-${{ matrix.preset }}-${{ matrix.platform }}.zip
+          path: dist/skia-${{ matrix.preset }}-${{ matrix.platform }}.tar.gz
           retention-days: 30
 
   release:
@@ -239,8 +236,8 @@ jobs:
         shell: bash
         run: |
           cd dist
-          ls -la *.zip
-          sha256sum *.zip > SHA256SUMS
+          ls -la *.tar.gz
+          python3 -c "import hashlib,glob; out=[hashlib.sha256(open(p,'rb').read()).hexdigest()+'  '+p for p in sorted(glob.glob('*.tar.gz'))]; open('SHA256SUMS','w').write(chr(10).join(out)+chr(10))"
           cat SHA256SUMS
 
       - name: Publish stable
@@ -252,7 +249,7 @@ jobs:
           prerelease: false
           make_latest: true
           files: |
-            dist/*.zip
+            dist/*.tar.gz
             dist/SHA256SUMS
 
       - name: Publish canary
@@ -264,5 +261,5 @@ jobs:
           prerelease: true
           make_latest: false
           files: |
-            dist/*.zip
+            dist/*.tar.gz
             dist/SHA256SUMS

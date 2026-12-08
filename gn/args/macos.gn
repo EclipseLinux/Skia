@@ -8,4 +8,9 @@ skia_use_harfbuzz = false
 cc = "clang"
 cxx = "clang++"
 
-extra_ldflags += [ "-Wl,-rpath,@loader_path" ]
+extra_cflags = [ "-O2" ]
+
+extra_ldflags = [
+  "-Wl,-dead_strip",
+  "-Wl,-rpath,@loader_path",
+]

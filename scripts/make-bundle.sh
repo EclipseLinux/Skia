@@ -98,9 +98,15 @@ cp "$SRC/LICENSE" "$DEST/LICENSE"
 	echo "commit=${SKIA_COMMIT:-unknown}"
 } >"$DEST/skia-version.txt"
 
-(
-	cd "$DEST"
-	find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum
-) >"$DEST/SHA256SUMS"
+
+python3 - "$DEST" <<'PY'
+import hashlib, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+lines = []
+for p in sorted(root.rglob('*')):
+    if p.is_file() and p.name != 'SHA256SUMS':
+        lines.append(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(root).as_posix()}")
+(root / 'SHA256SUMS').write_text("\n".join(lines) + "\n")
+PY
 
 du -sh "$DEST"
