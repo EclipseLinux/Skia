@@ -117,7 +117,17 @@ jobs:
           python3 bin/fetch-ninja
           ./bin/gn --version
 
+      - name: Restore externals
+        id: ext
+        uses: actions/cache@v4
+        with:
+          path: skia/third_party/externals
+          key: skia-ext-${{ runner.os }}-${{ matrix.preset }}-${{ env.SKIA_COMMIT }}
+          restore-keys: |
+            skia-ext-${{ runner.os }}-${{ matrix.preset }}-
+
       - name: Sync deps
+        if: steps.ext.outputs.cache-hit != 'true'
         shell: bash
         working-directory: skia
         run: python3 tools/git-sync-deps
@@ -140,9 +150,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: skia/out/${{ matrix.preset }}
-          key: skia-${{ runner.os }}-${{ matrix.preset }}-${{ env.SKIA_COMMIT }}-${{ hashFiles('gn/args/**') }}
+          key: skia-out-${{ runner.os }}-${{ matrix.preset }}-${{ hashFiles('gn/args/**') }}
           restore-keys: |
-            skia-${{ runner.os }}-${{ matrix.preset }}-
+            skia-out-${{ runner.os }}-${{ matrix.preset }}-
 
       - name: Generate build files
         shell: bash
@@ -242,34 +252,20 @@ jobs:
           python3 -c "import hashlib,glob; out=[hashlib.sha256(open(p,'rb').read()).hexdigest()+'  '+p for p in sorted(glob.glob('*.tar.gz'))]; open('SHA256SUMS','w').write(chr(10).join(out)+chr(10))"
           cat SHA256SUMS
 
-      - name: Compute tag
-        shell: bash
-        env:
-          CHANNEL: ${{ inputs.channel || 'canary' }}
-        run: |
-          if [ "$CHANNEL" = "stable" ]; then
-            echo "TAG=stable-${GITHUB_RUN_ID}" >> "$GITHUB_ENV"
-          else
-            echo "TAG=canary-${GITHUB_RUN_ID}" >> "$GITHUB_ENV"
-          fi
-          echo "tag will be $TAG${GITHUB_RUN_ID}"
-
-
       - name: Generate wrap files
         shell: bash
         env:
           CHANNEL: ${{ inputs.channel || 'canary' }}
         run: |
-          TAG=$(grep '^TAG=' "$GITHUB_ENV" | cut -d= -f2)
           bash scripts/make-wraps.sh dist \
-            "https://github.com/${{ github.repository }}/releases/download/${TAG}" \
+            "https://github.com/${{ github.repository }}/releases/download/${{ inputs.channel == 'stable' && format('stable-{0}', github.run_id) || format('canary-{0}', github.run_id) }}" \
             "${CHANNEL} ${GITHUB_RUN_ID}"
           ls -la dist/*.wrap dist/README.md
 
       - name: Publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ env.TAG }}
+          tag_name: ${{ inputs.channel == 'stable' && format('stable-{0}', github.run_id) || format('canary-{0}', github.run_id) }}
           name: Skia ${{ inputs.channel || 'canary' }}
           prerelease: ${{ inputs.channel != 'stable' }}
           make_latest: ${{ inputs.channel == 'stable' }}
